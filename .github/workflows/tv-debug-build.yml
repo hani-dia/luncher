@@ -1,0 +1,60 @@
+name: tv-debug-build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tv-debug-build.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp $(find app/build/outputs/apk/debug -name *.apk | head -1) out/luncher-debug.apk
+          ls -l out
+      - name: Enable KVM
+        run: |
+          sudo chmod 666 /dev/kvm
+      - name: Android TV emulator test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r out/luncher-debug.apk
+            adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -p com.luncher.launcher.debug
+            sleep 20
+            adb shell dumpsys window | grep -i mCurrentFocus > out/focus.txt || true
+            adb shell pidof com.luncher.launcher.debug > out/pid.txt || true
+            adb exec-out screencap -p > out/tv-screenshot.png
+            cat out/focus.txt out/pid.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: luncher-tv-debug
+          path: out/
+      - name: Publish release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tv-debug-${{ github.run_number }}
+          name: Luncher TV debug build ${{ github.run_number }}
+          files: |
+            out/luncher-debug.apk
+            out/tv-screenshot.png
